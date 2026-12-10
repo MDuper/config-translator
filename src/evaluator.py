@@ -1,13 +1,12 @@
-"""Преобразование значений и обработка констант в дереве Lark."""
+"""Вычисление значений и константных выражений из дерева Lark."""
 
 from collections.abc import Mapping
 from copy import deepcopy
 from math import isfinite
-from typing import Never
 
 from lark import Token, Tree
 
-type ConfigValue = int | float | list[ConfigValue]
+from src.operations import ConfigValue, apply_operation
 
 
 class ConfigSemanticError(ValueError):
@@ -61,12 +60,21 @@ def resolve_constant(
     return deepcopy(value)
 
 
-def _evaluate_expression(node: Tree) -> Never:
-    """Сообщить, что вычисление выражения относится к следующему этапу."""
-    operation = node.children[0]
-    raise NotImplementedError(
-        f"Вычисление выражений ещё не реализовано. Операция «{operation}»."
-    )
+def _evaluate_expression(
+    node: Tree, constants: Mapping[str, ConfigValue]
+) -> ConfigValue:
+    """Вычислить аргументы и вернуть результат операции."""
+    operation, *operands = node.children
+    arguments = [_evaluate_value(operand, constants) for operand in operands]
+    try:
+        return apply_operation(operation, arguments)
+    except TypeError as error:
+        raise ConfigSemanticError(str(error), operation) from error
+    except ZeroDivisionError as error:
+        raise ConfigSemanticError("Деление на ноль.", operation) from error
+    except OverflowError as error:
+        message = f"Неконечный результат или переполнение для «{operation}»."
+        raise ConfigSemanticError(message, operation) from error
 
 
 def _evaluate_value(
@@ -82,7 +90,7 @@ def _evaluate_value(
             (name,) = node.children
             return resolve_constant(name, constants)
         case "expression":
-            return _evaluate_expression(node)
+            return _evaluate_expression(node, constants)
         case _:
             raise TypeError(f"Неизвестный узел значения «{node.data}».")
 
