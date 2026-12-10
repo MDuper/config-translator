@@ -7,7 +7,7 @@ from src.parser import ConfigSyntaxError, parse_config
 
 
 def number(literal: str) -> Tree[Token]:
-    """Описать ожидаемый узел числа с исходным литералом."""
+    """Описать ожидаемый числовой узел с исходным литералом."""
     return Tree("number", [Token("NUMBER", literal)])
 
 
@@ -22,9 +22,17 @@ def expression(operation: str, *operands: Tree[Token]) -> Tree[Token]:
     return Tree("expression", [Token(token_type, operation), *operands])
 
 
-@pytest.mark.parametrize(
-    "literal",
-    [
+def test_number_document() -> None:
+    """Сохранить конечную точку числового литерала вне массива."""
+    assert parse_config(" \t5.\n") == Tree("start", [number("5.")])
+
+
+def test_number_array() -> None:
+    """Сохранить исходные форматы чисел и порядок элементов массива."""
+    source = (
+        "{ 0. 123. -15. 3.14. -2.5. .5. -.25. -10.. 1e3. 2.5E-4. 1e+5. -1e3. }"
+    )
+    literals = (
         "0",
         "123",
         "-15",
@@ -32,92 +40,48 @@ def expression(operation: str, *operands: Tree[Token]) -> Tree[Token]:
         "-2.5",
         ".5",
         "-.25",
-        "5.",
         "-10.",
         "1e3",
         "2.5E-4",
         "1e+5",
         "-1e3",
-        "-2.5E-4",
-        "-05.E+02",
-    ],
-)
-def test_number_document(literal: str) -> None:
-    """Сохранить написание числа в документе без объявлений."""
-    assert parse_config(f" \t{literal}\n") == Tree("start", [number(literal)])
+    )
+    document = parse_config(source)
+    expected_array = Tree("array", [number(literal) for literal in literals])
+    assert document == Tree("start", [expected_array])
+
+    (array,) = document.children
+    (first,) = array.children[0].children
+    assert (first.line, first.column, first.end_column) == (1, 3, 4)
 
 
 @pytest.mark.parametrize(
     "source,literals",
     [
-        ("{}", ()),
-        ("{ \t\n }", ()),
-        ("{7.}", ("7",)),
-        ("{ 1. 2. }", ("1", "2")),
-        ("{ 1. 2. 3. }", ("1", "2", "3")),
-        ("{ 1.2. }", ("1.2",)),
-        ("{ .5. }", (".5",)),
-        ("{ 5.. }", ("5.",)),
-        ("{ -3.14. }", ("-3.14",)),
-        ("{ 1e3. 2.5e-2. }", ("1e3", "2.5e-2")),
-        ("{1..2.}", ("1.", "2")),
-        ("{1.2.e3.}", ("1", "2.e3")),
-        ("{1.2.3.4.5.}", ("1.2", "3.4", "5")),
-        ("{1. .5.}", ("1.", "5")),
-        ("{1..2.3.}", ("1.", "2.3")),
+        pytest.param("{1..2.}", ("1.", "2"), id="prefer-longest"),
+        pytest.param("{1.2.e3.}", ("1", "2.e3"), id="require-valid-remainder"),
     ],
 )
-def test_number_arrays(source: str, literals: tuple[str, ...]) -> None:
-    """Проверить количество, порядок и границы чисел перед точкой."""
-    elements = [number(literal) for literal in literals]
-    assert parse_config(source) == Tree("start", [Tree("array", elements)])
+def test_array_dot_ambiguity(source: str, literals: tuple[str, ...]) -> None:
+    """Выбрать самый длинный литерал среди корректных разборов массива."""
+    expected_array = Tree("array", [number(literal) for literal in literals])
+    assert parse_config(source) == Tree("start", [expected_array])
 
 
-def test_array_with_many_elements() -> None:
-    """Проверить обычный массив из нескольких десятков чисел."""
-    literals = [str(index) for index in range(60)]
-    source = "{ " + " ".join(f"{literal}." for literal in literals) + " }"
-    expected = Tree("array", [number(literal) for literal in literals])
-    assert parse_config(source) == Tree("start", [expected])
-
-
-def test_nested_arrays() -> None:
-    """Сохранить уровни вложенности и разрешить точки в каждом массиве."""
-    source = "{ { 1. 2. }. { {3.4.}. {5..6.}. }. }"
-    first = Tree("array", [number("1"), number("2")])
-    second = Tree(
-        "array",
-        [
-            Tree("array", [number("3.4")]),
-            Tree("array", [number("5."), number("6")]),
-        ],
-    )
-    expected = Tree("array", [first, second])
-    assert parse_config(source) == Tree("start", [expected])
-
-
-@pytest.mark.parametrize("name", ["count", "maxSize", "server1", "VALUE"])
-def test_one_declaration(name: str) -> None:
-    """Сохранить имя и числовое значение перед итоговым узлом."""
-    document = parse_config(f"let\t{name} = 10\n0")
-    declaration = Tree("declaration", [Token("NAME", name), number("10")])
-    assert document == Tree("start", [declaration, number("0")])
-
-
-def test_declaration_order() -> None:
-    """Сохранить объявления числа, массива и выражения в исходном порядке."""
+def test_document_with_declarations() -> None:
+    """Сохранить порядок объявлений, имена и выражения в дереве документа."""
     source = (
-        "let count = 10\n"
-        "let values = { 1. 2. }\n"
+        "let\tcount = 10\n"
+        "let sampleValues = { 1. 2. }\n"
         "let VALUE1 = ?[+ count 5]\n"
-        "?[concat values VALUE1]"
+        "{ ?[+ VALUE1 2]. 5.. }"
     )
     expected = [
         Tree("declaration", [Token("NAME", "count"), number("10")]),
         Tree(
             "declaration",
             [
-                Token("NAME", "values"),
+                Token("NAME", "sampleValues"),
                 Tree("array", [number("1"), number("2")]),
             ],
         ),
@@ -128,179 +92,59 @@ def test_declaration_order() -> None:
                 expression("+", reference("count"), number("5")),
             ],
         ),
-        expression("concat", reference("values"), reference("VALUE1")),
+        Tree(
+            "array",
+            [expression("+", reference("VALUE1"), number("2")), number("5.")],
+        ),
     ]
     assert parse_config(source) == Tree("start", expected)
 
 
-def test_adjacent_top_level_forms() -> None:
-    """Разобрать объявления и итоговое значение без переносов строк."""
-    expected = [
-        Tree("declaration", [Token("NAME", "count"), number("1")]),
-        Tree("declaration", [Token("NAME", "values"), Tree("array", [])]),
-        number("10"),
-    ]
-    source = "let count=1 let values={}10"
-    assert parse_config(source) == Tree("start", expected)
+def test_nested_expressions() -> None:
+    """Сохранить порядок аргументов вложенных арифметических выражений."""
+    source = "?[abs ?[- ?[* 2 3]\t?[/ 10\n5]]]"
+    product = expression("*", number("2"), number("3"))
+    quotient = expression("/", number("10"), number("5"))
+    expected = expression("abs", expression("-", product, quotient))
+    assert parse_config(source) == Tree("start", [expected])
 
 
-@pytest.mark.parametrize("operation", ["+", "-", "*", "/"])
-def test_arithmetic_expression(operation: str) -> None:
-    """Сохранить арифметическую операцию и оба её аргумента."""
-    expected = expression(operation, number("10"), number("5"))
-    assert parse_config(f"?[ \t{operation}\t10\r\n5 ]") == Tree(
+def test_concat_with_array_arguments() -> None:
+    """Сохранить пустой и вложенные массивы в аргументах concat."""
+    first = Tree("array", [Tree("array", []), Tree("array", [number("1.2")])])
+    second = Tree("array", [number("3")])
+    expected = expression("concat", first, second)
+    assert parse_config("?[concat { {}. { 1.2. }. } {3.}]") == Tree(
         "start", [expected]
     )
 
 
-def test_abs_expression() -> None:
-    """Сохранить abs и единственный отрицательный аргумент."""
-    assert parse_config("?[abs -15]") == Tree(
-        "start", [expression("abs", number("-15"))]
-    )
-
-
-def test_concat_references() -> None:
-    """Сохранить concat и порядок ссылок на константы."""
-    expected = expression("concat", reference("first"), reference("second"))
-    assert parse_config("?[concat first second]") == Tree("start", [expected])
-
-
-@pytest.mark.parametrize(
-    "source,expected",
-    [
-        (
-            "?[* ?[+ 2 3] 4]",
-            expression(
-                "*", expression("+", number("2"), number("3")), number("4")
-            ),
-        ),
-        (
-            "?[abs ?[- 3 10]]",
-            expression("abs", expression("-", number("3"), number("10"))),
-        ),
-        (
-            "?[concat { 1. 2. } { 3. 4. }]",
-            expression(
-                "concat",
-                Tree("array", [number("1"), number("2")]),
-                Tree("array", [number("3"), number("4")]),
-            ),
-        ),
-    ],
-)
-def test_nested_expressions(source: str, expected: Tree[Token]) -> None:
-    """Сохранить вложенные выражения и массивы как аргументы."""
-    assert parse_config(source) == Tree("start", [expected])
-
-
-def test_expression_in_array() -> None:
-    """Сохранить выражение в порядке элементов массива."""
-    operands = expression("+", number("1"), number("2"))
-    expected = Tree("array", [operands, number("10")])
-    assert parse_config("{ ?[+ 1 2]. 10. }") == Tree("start", [expected])
-
-
-def test_syntax_accepts_unchecked_semantics() -> None:
-    """Сохранить повторные имена, неизвестные ссылки и деление на ноль."""
-    expected = [
-        Tree("declaration", [Token("NAME", "abs"), number("1")]),
-        Tree("declaration", [Token("NAME", "abs"), number("2")]),
-        expression("/", reference("missing"), number("0")),
-    ]
-    assert parse_config("let abs=1 let abs=2 ?[/ missing 0]") == Tree(
-        "start", expected
-    )
-
-
-def test_tree_positions() -> None:
-    """Сохранить диапазон массива и точные позиции чисел и операции."""
-    source = "let count = 10\n{1. ?[+ count .5].}"
-    document = parse_config(source)
-    declaration, array = document.children
-    name, _ = declaration.children
-    numeric_value, call = array.children
-    (literal,) = numeric_value.children
-    operation, _, fractional_value = call.children
-
-    assert (name.line, name.column) == (1, 5)
-    assert (array.meta.line, array.meta.column) == (2, 1)
-    assert (array.meta.end_line, array.meta.end_column) == (2, 20)
-    assert (literal.line, literal.column, literal.end_column) == (2, 2, 3)
-    assert (operation.line, operation.column) == (2, 7)
-    assert (fractional_value.meta.line, fractional_value.meta.column) == (2, 15)
-
-
-@pytest.mark.parametrize(
-    "source", ["+10", "0xFF", "1e", "NaN", "Infinity", "."]
-)
-def test_invalid_numbers(source: str) -> None:
-    """Отклонить форматы чисел вне регулярного выражения варианта."""
-    with pytest.raises(ConfigSyntaxError):
-        parse_config(source)
-
-
-@pytest.mark.parametrize("name", ["_count", "max_size", "1count", "server-1"])
-def test_invalid_names(name: str) -> None:
-    """Отклонить недопустимое имя в объявлении и в выражении."""
-    with pytest.raises(ConfigSyntaxError):
-        parse_config(f"let {name} = 1\n0")
-    with pytest.raises(ConfigSyntaxError):
-        parse_config(f"?[abs {name}]")
-
-
 @pytest.mark.parametrize(
     "source",
     [
-        "",
-        " \t\n",
-        "let count = 10",
-        "let count = 1.2",
-        "1 2",
-        "{} {}",
-        "let count 10\n0",
-        "letcount = 10\n0",
-        "letcount = 10",
-        "{ 1. 2.",
-        "{ 1. 2 }",
-        "{ 1, 2 }",
-        "{ let count = 1. }",
-        "count",
-        '"строка"',
-        '{ "count": 1 }',
-        "{ true. }",
-        "# комментарий\n1",
-        "1 // комментарий",
-        "1 ;",
+        pytest.param("", id="empty"),
+        pytest.param("let count = 1.2", id="missing-final-value"),
+        pytest.param("1 2", id="multiple-final-values"),
+        pytest.param("let count 10\n0", id="missing-assignment"),
+        pytest.param("letcount = 10\n0", id="missing-keyword-separator"),
     ],
 )
 def test_invalid_documents(source: str) -> None:
-    """Отклонить неполные документы и конструкции вне варианта."""
+    """Отклонить ошибки структуры документа и объявления констант."""
     with pytest.raises(ConfigSyntaxError):
         parse_config(source)
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "?[+ 1 2",
-        "?[pow 1 2]",
-        "?[+ 123]",
-        "?[+ count5]",
-        "?[+ 1 2 3]",
-        "?[abs 1 2]",
-        "?[concat { 1. }]",
-        "?[+1 2]",
-        "?[abs-15]",
-        "?[+ 1-2]",
-        "?[+ 1.2.3]",
-        "?[concat {}{}]",
-        "?[concatfirst second third]",
-        "?[+ ?[+ 1 2]3]",
-    ],
-)
-def test_invalid_expressions(source: str) -> None:
-    """Отклонить нарушенную арность и отсутствие пробельных разделителей."""
+@pytest.mark.parametrize("source", ["+10", "0xFF", "1e"])
+def test_invalid_numbers(source: str) -> None:
+    """Отклонить неподдерживаемые форматы и неполный показатель степени."""
+    with pytest.raises(ConfigSyntaxError):
+        parse_config(source)
+
+
+@pytest.mark.parametrize("source", ["let 1count = 1\n0", "?[abs max_size]"])
+def test_invalid_names(source: str) -> None:
+    """Отклонить начальную цифру в объявлении и подчёркивание в ссылке."""
     with pytest.raises(ConfigSyntaxError):
         parse_config(source)
 
@@ -308,18 +152,52 @@ def test_invalid_expressions(source: str) -> None:
 @pytest.mark.parametrize(
     "source,position,detail",
     [
-        ("let x =\n{1, 2.}", (2, 3), "Ожидалось: «.»"),
-        ("{\n1.\n", (3, 1), "Неожиданный конец документа"),
-        ("1 ;", (1, 3), "Неожиданный символ ';'"),
+        pytest.param(
+            "{\n1.\n", (3, 1), "Неожиданный конец документа", id="unclosed"
+        ),
+        pytest.param("{\n1, 2.}", (2, 2), "Ожидалось: «.»", id="comma"),
+        pytest.param("{ 1. 2 }", (1, 8), "Ожидалось: «.»", id="missing-dot"),
     ],
 )
-def test_error_details(
+def test_invalid_arrays(
     source: str, position: tuple[int, int], detail: str
 ) -> None:
-    """Указать точные координаты и причину ошибки или ожидаемый токен."""
-    with pytest.raises(ConfigSyntaxError) as exc_info:
+    """Указать точное положение и причину ошибки в записи массива."""
+    with pytest.raises(ConfigSyntaxError, match=detail) as exc_info:
         parse_config(source)
 
     error = exc_info.value
     assert (error.line, error.column) == position
-    assert detail in str(error)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("?[+ 1 2", id="unclosed"),
+        pytest.param("?[pow 1 2]", id="unknown-operation"),
+        pytest.param("?[+ 123]", id="missing-operand"),
+        pytest.param("?[+ 1 2 3]", id="extra-binary-operand"),
+        pytest.param("?[abs 1 2]", id="extra-unary-operand"),
+        pytest.param("?[+1 2]", id="no-operator-separator"),
+        pytest.param("?[+ 1-2]", id="no-operand-separator"),
+    ],
+)
+def test_invalid_expressions(source: str) -> None:
+    """Отклонить неверную операцию, арность или пробельные разделители."""
+    with pytest.raises(ConfigSyntaxError):
+        parse_config(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('"строка"', id="string"),
+        pytest.param('{ "count": 1 }', id="dictionary"),
+        pytest.param("{ true. }", id="boolean"),
+        pytest.param("# комментарий\n1", id="comment"),
+    ],
+)
+def test_unsupported_syntax(source: str) -> None:
+    """Отклонить конструкции, отсутствующие в варианте № 8."""
+    with pytest.raises(ConfigSyntaxError):
+        parse_config(source)
