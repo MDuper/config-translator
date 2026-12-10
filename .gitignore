@@ -1,0 +1,63 @@
+# Локальные инструкции для агентов
+/AGENTS.md
+
+# Виртуальные окружения
+.venv/
+venv/
+.env/
+env/
+ENV/
+
+# Настройки редакторов
+.idea/
+.vscode/
+*.iml
+
+# Служебные файлы Python и кеши инструментов
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Покрытие тестами
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Артефакты сборки
+build/
+dist/
+*.egg-info/
+*.egg
+*.whl
+
+# Архивы
+*.zip
+*.tar
+*.tgz
+*.tbz2
+*.txz
+*.gz
+*.bz2
+*.xz
+*.7z
+*.rar
+
+# Служебные файлы macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+__MACOSX/
+
+# Временные файлы
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# Сгенерированные результаты
+/output/
