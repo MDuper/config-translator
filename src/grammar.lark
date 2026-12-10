@@ -1,0 +1,25 @@
+start: _WS? (declaration _WS?)* value _WS?
+declaration: _LET _WS NAME _WS? _ASSIGN _WS? value
+
+?value: number | array | expression
+number: NUMBER
+array: _OPEN_ARRAY _WS? array_items _CLOSE_ARRAY
+array_items: (array_value _WS? _DOT _WS? array_items)?
+?array_value: value | ARRAY_INTEGER -> number
+
+expression: _OPEN_EXPRESSION _WS? (BINARY_OP _WS operand _WS operand | ABS _WS operand) _WS? _CLOSE_EXPRESSION
+?operand: value | NAME -> reference
+
+BINARY_OP: "+" | "-" | "*" | "/" | "concat"
+ABS: "abs"
+NAME: /[a-zA-Z][a-zA-Z0-9]*/
+NUMBER: /-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/
+ARRAY_INTEGER: /-?\d+(?=\.)/
+_LET: "let"
+_ASSIGN: "="
+_OPEN_ARRAY: "{"
+_CLOSE_ARRAY: "}"
+_DOT: "."
+_OPEN_EXPRESSION: "?["
+_CLOSE_EXPRESSION: "]"
+_WS: /\s+/
